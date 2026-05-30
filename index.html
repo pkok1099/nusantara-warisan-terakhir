@@ -1,0 +1,2241 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NUSANTARA: Warisan Terakhir</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:'Segoe UI',sans-serif}
+canvas{display:block;margin:auto;image-rendering:pixelated}
+#gameContainer{width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#000}
+#loading{position:absolute;color:#D4AF37;font-size:18px;text-align:center;top:50%;left:50%;transform:translate(-50%,-50%)}
+#loading .sub{font-size:12px;color:#D4AF3788;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="gameContainer">
+<canvas id="gameCanvas"></canvas>
+<div id="loading">MEMUAT NUSANTARA...<div class="sub">Harap tunggu sebentar</div></div>
+</div>
+<script>
+// ============================================================
+// NUSANTARA: Warisan Terakhir — Souls-like Edition
+// Pure HTML5 + JS — No Framework
+// ============================================================
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const loading = document.getElementById('loading');
+
+// ---- CONSTANTS ----
+const GAME_W = 960, GAME_H = 540;
+const TILE = 32;
+const GRAVITY = 0.6;
+const MAX_FALL = 14;
+const LEVEL_H = 20;
+
+// ---- COLORS ----
+const C = {
+  bg:'#0A0A0A', gold:'#D4AF37', goldLight:'#F5E6A3', goldDark:'#8B6914',
+  text:'#E8D5A3', textDim:'#E8D5A366', red:'#FF4444', redDark:'#8B0000',
+  green:'#44FF44', blue:'#4488FF', cyan:'#00CED1', orange:'#FF6600',
+  stone:'#8B8682', stoneLight:'#A09A94', stoneDark:'#6B6662',
+  grass:'#2D5A1E', grassLight:'#3D7A2E', water:'#1E5A8E',
+  lava:'#CC3300', wood:'#6B4226', sky:'#1A0A2E',
+  stamina:'#33CC55', staminaEmpty:'#553333',
+};
+
+// ---- GAME STATE ----
+let gameState = 'menu';
+let currentLevel = 0;
+let keys = {};
+let prevKeys = {};
+let mouse = { x:0, y:0, clicked:false };
+let gameTime = 0;
+let shakeTimer = 0, shakeIntensity = 0;
+let particles = [];
+let floatingTexts = [];
+let soulsCount = 0; // Currency like souls in Dark Souls
+let deathCount = 0;
+let lastBonfire = null;
+
+// ---- AUDIO ----
+let audioCtx = null;
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+function playSound(type) {
+  if (!audioCtx) return;
+  try {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    const t = audioCtx.currentTime;
+    switch(type) {
+      case 'hit':
+        osc.type='sawtooth'; osc.frequency.setValueAtTime(200,t);
+        osc.frequency.exponentialRampToValueAtTime(80,t+0.1);
+        gain.gain.setValueAtTime(0.15,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.15);
+        osc.start(t); osc.stop(t+0.15); break;
+      case 'attack':
+        osc.type='square'; osc.frequency.setValueAtTime(300,t);
+        osc.frequency.exponentialRampToValueAtTime(150,t+0.08);
+        gain.gain.setValueAtTime(0.1,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.1);
+        osc.start(t); osc.stop(t+0.1); break;
+      case 'heavy':
+        osc.type='sawtooth'; osc.frequency.setValueAtTime(150,t);
+        osc.frequency.exponentialRampToValueAtTime(60,t+0.2);
+        gain.gain.setValueAtTime(0.18,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.25);
+        osc.start(t); osc.stop(t+0.25); break;
+      case 'parry':
+        osc.type='triangle'; osc.frequency.setValueAtTime(800,t);
+        osc.frequency.exponentialRampToValueAtTime(1200,t+0.05);
+        osc.frequency.exponentialRampToValueAtTime(600,t+0.1);
+        gain.gain.setValueAtTime(0.2,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.15);
+        osc.start(t); osc.stop(t+0.15); break;
+      case 'jump':
+        osc.type='sine'; osc.frequency.setValueAtTime(250,t);
+        osc.frequency.exponentialRampToValueAtTime(500,t+0.12);
+        gain.gain.setValueAtTime(0.08,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.15);
+        osc.start(t); osc.stop(t+0.15); break;
+      case 'dodge':
+        osc.type='sine'; osc.frequency.setValueAtTime(400,t);
+        osc.frequency.exponentialRampToValueAtTime(200,t+0.1);
+        gain.gain.setValueAtTime(0.06,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.12);
+        osc.start(t); osc.stop(t+0.12); break;
+      case 'death':
+        osc.type='sawtooth'; osc.frequency.setValueAtTime(200,t);
+        osc.frequency.exponentialRampToValueAtTime(30,t+1.0);
+        gain.gain.setValueAtTime(0.2,t); gain.gain.exponentialRampToValueAtTime(0.001,t+1.2);
+        osc.start(t); osc.stop(t+1.2); break;
+      case 'bonfire':
+        osc.type='sine'; osc.frequency.setValueAtTime(440,t);
+        osc.frequency.setValueAtTime(554,t+0.15);
+        osc.frequency.setValueAtTime(659,t+0.3);
+        osc.frequency.setValueAtTime(880,t+0.45);
+        gain.gain.setValueAtTime(0.1,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.6);
+        osc.start(t); osc.stop(t+0.6); break;
+      case 'pickup':
+        osc.type='sine'; osc.frequency.setValueAtTime(523,t);
+        osc.frequency.setValueAtTime(659,t+0.08);
+        osc.frequency.setValueAtTime(784,t+0.16);
+        gain.gain.setValueAtTime(0.12,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.3);
+        osc.start(t); osc.stop(t+0.3); break;
+      case 'puzzle':
+        osc.type='sine'; osc.frequency.setValueAtTime(440,t);
+        osc.frequency.setValueAtTime(554,t+0.1);
+        osc.frequency.setValueAtTime(659,t+0.2);
+        osc.frequency.setValueAtTime(880,t+0.3);
+        gain.gain.setValueAtTime(0.1,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.5);
+        osc.start(t); osc.stop(t+0.5); break;
+      case 'damage':
+        osc.type='sawtooth'; osc.frequency.setValueAtTime(150,t);
+        osc.frequency.exponentialRampToValueAtTime(50,t+0.2);
+        gain.gain.setValueAtTime(0.2,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.25);
+        osc.start(t); osc.stop(t+0.25); break;
+      case 'boss':
+        osc.type='sawtooth'; osc.frequency.setValueAtTime(80,t);
+        osc.frequency.exponentialRampToValueAtTime(40,t+0.5);
+        gain.gain.setValueAtTime(0.15,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.6);
+        osc.start(t); osc.stop(t+0.6); break;
+      case 'skill':
+        osc.type='triangle'; osc.frequency.setValueAtTime(600,t);
+        osc.frequency.exponentialRampToValueAtTime(1200,t+0.15);
+        gain.gain.setValueAtTime(0.12,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.3);
+        osc.start(t); osc.stop(t+0.3); break;
+      case 'dialog':
+        osc.type='sine'; osc.frequency.setValueAtTime(350,t);
+        gain.gain.setValueAtTime(0.04,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.05);
+        osc.start(t); osc.stop(t+0.05); break;
+      case 'staminaWarn':
+        osc.type='square'; osc.frequency.setValueAtTime(200,t);
+        gain.gain.setValueAtTime(0.05,t); gain.gain.exponentialRampToValueAtTime(0.001,t+0.08);
+        osc.start(t); osc.stop(t+0.08); break;
+    }
+  } catch(e) {}
+}
+
+// ---- HELPER: Key just pressed ----
+function justPressed(code) {
+  return keys[code] && !prevKeys[code];
+}
+
+// ---- PLAYER (Souls-like) ----
+const GROUND_Y = (LEVEL_H - 3) * TILE;
+
+const player = {
+  x:80, y:GROUND_Y-40, w:22, h:40,
+  prevY:GROUND_Y-40,
+  vx:0, vy:0,
+  hp:100, maxHp:100,
+  stamina:100, maxStamina:100,
+  staminaRegen:0.4,
+  facing:1,
+  grounded:false,
+  // Combat states
+  state:'idle', // idle, run, jump, fall, dodge, attack_light, attack_heavy, hurt, dead, parry, parry_success
+  stateTimer:0,
+  // Attack system
+  attackCombo:0,
+  attackHit:false, // prevent multi-hit in one swing
+  // Dodge
+  dodgeDir:1,
+  dodgeIFrames:0,
+  // Parry
+  parryWindow:0,
+  // Stats
+  level:1, exp:0, expNext:50,
+  invincible:0,
+  skillCooldown:0, skillMaxCooldown:180,
+  energy:100, maxEnergy:100,
+  artifacts:0,
+  rupiah:0,
+  animFrame:0, animTimer:0,
+  hurtTimer:0,
+  checkpoint:{ x:80, y:GROUND_Y-40 },
+  potions:3,
+  keys:0,
+  // Death
+  dead:false,
+  deathTimer:0,
+  // Death bloodstain - recover souls
+  bloodstainSouls:0,
+  bloodstainPos:null,
+};
+
+// ---- CAMERA ----
+const camera = { x:0, y:0 };
+
+// ---- LEVEL DATA ----
+const levelData = [
+  { name:'Candi Borobudur', subtitle:'Bangkit dari Debu Waktu', bg1:'#0D0A1A', bg2:'#1A0A2E', artifact:'Artefak Tanah', width:80, height:20 }
+];
+
+function generateLevel1() {
+  const W=80, H=20;
+  const map=[];
+  for(let y=0;y<H;y++){
+    map[y]=[];
+    for(let x=0;x<W;x++){
+      if(y>=H-2){map[y][x]=1;continue;}
+      if(x===0||x===W-1){map[y][x]=1;continue;}
+      if(y===H-3&&(x<5||x>W-6)){map[y][x]=1;continue;}
+      map[y][x]=0;
+    }
+  }
+  // Section 1: Entrance area
+  fillRect(map,0,H-3,15,2,1);
+  fillRect(map,5,H-5,3,1,2);
+  fillRect(map,10,H-6,4,1,2);
+  fillRect(map,16,H-3,20,2,1);
+  for(let i=0;i<4;i++) fillRect(map,18+i,H-4-i,2,1,1);
+  fillRect(map,22,H-8,6,1,2);
+  fillRect(map,22,H-8,1,5,1);
+  fillRect(map,27,H-8,1,5,1);
+  // Section 2: Candi interior
+  fillRect(map,30,H-3,22,2,1);
+  fillRect(map,30,H-3,1,8,1);
+  fillRect(map,30,H-8,3,1,1);
+  fillRect(map,35,H-6,3,1,2);
+  fillRect(map,40,H-8,3,1,2);
+  fillRect(map,44,H-10,3,1,2);
+  fillRect(map,33,H-4,1,1,1);
+  fillRect(map,38,H-4,1,1,1);
+  fillRect(map,43,H-4,1,1,1);
+  // Section 3: Puzzle room
+  fillRect(map,52,H-3,15,2,1);
+  fillRect(map,52,H-3,1,8,1);
+  fillRect(map,52,H-10,4,1,1);
+  fillRect(map,55,H-7,3,1,2);
+  fillRect(map,59,H-9,3,1,2);
+  fillRect(map,63,H-6,3,1,2);
+  // Section 4: Boss arena
+  fillRect(map,67,H-3,13,2,1);
+  fillRect(map,67,H-3,1,10,1);
+  fillRect(map,79,H-3,1,10,1);
+  fillRect(map,70,H-7,2,1,2);
+  fillRect(map,76,H-7,2,1,2);
+  // Bonfires (10 = bonfire tile)
+  map[H-4][8] = 10;
+  map[H-4][28] = 10;
+  map[H-4][50] = 10;
+  return map;
+}
+
+function fillRect(map,sx,sy,w,h,tile){
+  for(let y=sy;y<sy+h&&y<map.length;y++)
+    for(let x=sx;x<sx+w&&x<map[0].length;x++)
+      if(y>=0&&x>=0) map[y][x]=tile;
+}
+
+let tileMap=[];
+let entities=[];
+let currentDialog=null;
+let dialogCallback=null;
+let puzzleState=null;
+let boss=null;
+let bossActive=false;
+let levelTransition=0;
+let levelComplete=false;
+
+// ---- ENTITIES ----
+function spawnEntities(){
+  entities=[];
+  const H=LEVEL_H;
+  // Souls-like enemies with aggro, attack patterns, stamina
+  // Section 1
+  entities.push(createEnemy(14,H-4,'batu_kecil',30,1.0,8,'patrol'));
+  entities.push(createEnemy(24,H-4,'batu_kecil',30,1.2,8,'patrol'));
+  // Section 2 - harder enemies
+  entities.push(createEnemy(35,H-7,'batu_kecil',35,1.3,10,'chase'));
+  entities.push(createEnemy(42,H-4,'patung',60,1.0,18,'chase'));
+  // Section 3
+  entities.push(createEnemy(57,H-4,'patung',65,1.2,20,'chase'));
+  entities.push(createEnemy(62,H-4,'batu_kecil',40,1.5,12,'chase'));
+  // Items
+  entities.push(createItem(11,H-8,'potion'));
+  entities.push(createItem(41,H-9,'kristal'));
+  entities.push(createItem(60,H-10,'kunci'));
+  entities.push(createItem(7,H-7,'soul'));
+  entities.push(createItem(36,H-7,'soul'));
+  entities.push(createItem(56,H-8,'soul'));
+  // NPC
+  entities.push(createNPC(6,H-4,'Mbah Darmo',[
+    'Selamat datang, pejalan kematian...',
+    'Candi ini telah lama terkutuk. Roh-roh kuno berkelana di dalamnya.',
+    'Gunakan parry untuk mematahkan serangan musuh. Waktunya sangat singkat.',
+    'Keris ini akan membantumu... tapi hati-hati, stamina adalah nyawamu.',
+  ],'pedagang'));
+  // Puzzle trigger
+  entities.push(createPuzzleTrigger(54,H-4));
+  // Boss
+  boss=createBoss(73,H-6);
+  bossActive=false;
+}
+
+function createEnemy(x,y,type,hp,speed,damage,ai){
+  return {
+    type:'enemy', enemyType:type, x:x*TILE, y:y*TILE,
+    w:type==='patung'?28:20, h:type==='patung'?34:24,
+    hp, maxHp:hp, vx:speed, vy:0,
+    facing:1, grounded:false,
+    patrol:{left:(x-3)*TILE, right:(x+3)*TILE},
+    attackTimer:0, attackCooldown:80+Math.random()*40,
+    hurtTimer:0, alive:true,
+    animFrame:0, animTimer:0,
+    prevY:y*TILE,
+    // Souls-like AI
+    ai: ai, // 'patrol' or 'chase'
+    aggroRange: type==='patung'?150:120,
+    attackRange: type==='patung'?45:35,
+    isAttacking:false, attackStateTimer:0,
+    damage:damage,
+    stunTimer:0,
+    // Telegraph
+    telegraphTimer:0, isTelegraphing:false,
+    // Deaggro
+    homeX:x*TILE, homeY:y*TILE,
+  };
+}
+
+function createItem(x,y,type){
+  return {
+    type:'item', itemType:type, x:x*TILE, y:y*TILE,
+    w:16, h:16, collected:false, bobOffset:Math.random()*Math.PI*2,
+  };
+}
+
+function createNPC(x,y,name,dialog,npcType){
+  return {
+    type:'npc', npcType, name, x:x*TILE, y:(y-1)*TILE,
+    w:24, h:36, dialog, dialogIndex:0,
+    interacted:false, bobOffset:Math.random()*Math.PI*2,
+  };
+}
+
+function createPuzzleTrigger(x,y){
+  return {
+    type:'puzzleTrigger', x:x*TILE, y:y*TILE, w:32, h:48,
+    activated:false,
+  };
+}
+
+function createBoss(x,y){
+  return {
+    type:'boss', x:x*TILE, y:y*TILE, w:48, h:56,
+    hp:300, maxHp:300, vx:1.5, vy:0,
+    facing:-1, grounded:false, alive:true,
+    phase:1, attackTimer:0, attackPattern:0,
+    hurtTimer:0, invincible:0,
+    animFrame:0, animTimer:0,
+    patrol:{left:68*TILE, right:78*TILE},
+    prevY:y*TILE,
+    damage:25,
+    isAttacking:false, attackStateTimer:0,
+    telegraphTimer:0, isTelegraphing:false,
+    stunTimer:0,
+    comboCount:0,
+  };
+}
+
+// ---- PUZZLE ----
+function initPuzzle(){
+  puzzleState={
+    symbols:['Api','Air','Cahaya','Angin','Bumi'],
+    symbolColors:['#FF4400','#4488FF','#FFDD00','#88FFAA','#AA6633'],
+    sequence:[2,0,4,1,3],
+    playerSeq:[],
+    showingSequence:true,
+    showIndex:0,
+    showTimer:0,
+    solved:false,
+    failed:false,
+    failTimer:0,
+    buttons:[],
+    highlight:-1,
+    highlightTimer:0,
+  };
+  const bw=70, bh=70, gap=15;
+  const startX=GAME_W/2-(5*bw+4*gap)/2;
+  for(let i=0;i<5;i++){
+    puzzleState.buttons.push({
+      x:startX+i*(bw+gap), y:GAME_H/2-20,
+      w:bw, h:bh, symbol:puzzleState.symbols[i], color:puzzleState.symbolColors[i], index:i,
+    });
+  }
+}
+
+// ---- INPUT ----
+window.addEventListener('keydown', e=>{
+  keys[e.code]=true;
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD','KeyE','KeyQ','ShiftLeft','ShiftRight','Tab','Escape','Enter'].includes(e.code)){
+    e.preventDefault();
+  }
+  initAudio();
+});
+window.addEventListener('keyup', e=>{ keys[e.code]=false; });
+canvas.addEventListener('mousemove', e=>{
+  const r=canvas.getBoundingClientRect();
+  mouse.x=(e.clientX-r.left)*(GAME_W/r.width);
+  mouse.y=(e.clientY-r.top)*(GAME_H/r.height);
+});
+canvas.addEventListener('click', e=>{
+  mouse.clicked=true;
+  initAudio();
+});
+canvas.addEventListener('touchstart', e=>{
+  e.preventDefault();
+  const t=e.touches[0];
+  const r=canvas.getBoundingClientRect();
+  mouse.x=(t.clientX-r.left)*(GAME_W/r.width);
+  mouse.y=(t.clientY-r.top)*(GAME_H/r.height);
+  mouse.clicked=true;
+  initAudio();
+});
+
+// ---- RESIZE ----
+function resize(){
+  const ratio=GAME_W/GAME_H;
+  let w=window.innerWidth, h=window.innerHeight;
+  if(w/h>ratio){w=h*ratio;}else{h=w/ratio;}
+  canvas.style.width=w+'px';
+  canvas.style.height=h+'px';
+  canvas.width=GAME_W;
+  canvas.height=GAME_H;
+}
+window.addEventListener('resize',resize);
+resize();
+
+// ---- MENU STATE ----
+let menuSelection=0;
+const menuItems=['Mulai Perjalanan','Kontrol','Tentang'];
+let menuParticles=[];
+for(let i=0;i<30;i++){
+  menuParticles.push({
+    x:Math.random()*GAME_W, y:Math.random()*GAME_H,
+    size:Math.random()*2+1, speed:Math.random()*0.5+0.2,
+    alpha:Math.random()*0.5+0.2,
+  });
+}
+let showControls=false;
+let showAbout=false;
+
+// ---- DRAWING HELPERS ----
+function drawText(text,x,y,size,color,align='left',font='sans-serif'){
+  ctx.font=`${size}px ${font}`;
+  ctx.fillStyle=color;
+  ctx.textAlign=align;
+  ctx.textBaseline='middle';
+  ctx.fillText(text,x,y);
+}
+
+function drawRect(x,y,w,h,color,radius=0){
+  ctx.fillStyle=color;
+  if(radius>0){
+    ctx.beginPath();
+    ctx.roundRect(x,y,w,h,radius);
+    ctx.fill();
+  }else{
+    ctx.fillRect(x,y,w,h);
+  }
+}
+
+function drawBar(x,y,w,h,pct,bgColor,fillColor,radius=4){
+  drawRect(x,y,w,h,bgColor,radius);
+  if(pct>0) drawRect(x,y,Math.max(h,w*pct),h,fillColor,radius);
+}
+
+function drawOutline(x,y,w,h,color,lineWidth=2,radius=0){
+  ctx.strokeStyle=color;
+  ctx.lineWidth=lineWidth;
+  if(radius>0){
+    ctx.beginPath();
+    ctx.roundRect(x,y,w,h,radius);
+    ctx.stroke();
+  }else{
+    ctx.strokeRect(x,y,w,h);
+  }
+}
+
+// ---- PARTICLES ----
+function spawnParticle(x,y,color,count=5,speed=3,life=30){
+  for(let i=0;i<count;i++){
+    const angle=Math.random()*Math.PI*2;
+    const spd=Math.random()*speed+0.5;
+    particles.push({
+      x,y,vx:Math.cos(angle)*spd,vy:Math.sin(angle)*spd-1,
+      life,maxLife:life,color,size:Math.random()*3+1,
+    });
+  }
+}
+
+function spawnFloatingText(x,y,text,color,size=14){
+  floatingTexts.push({x,y,text,color,life:60,vy:-1.5,size});
+}
+
+// ---- COLLISION ----
+function rectsOverlap(a,b){
+  return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+}
+
+function tileCollision(x,y,w,h,previousY){
+  if(!tileMap||tileMap.length===0||!tileMap[0]||tileMap[0].length===0) return [];
+  const checks=[];
+  const left=Math.floor(x/TILE);
+  const right=Math.floor((x+w-1)/TILE);
+  const top=Math.floor(y/TILE);
+  const bottom=Math.floor((y+h-1)/TILE);
+  for(let ty=top;ty<=bottom;ty++){
+    for(let tx=left;tx<=right;tx++){
+      if(ty>=0&&ty<tileMap.length&&tx>=0&&tx<tileMap[0].length){
+        const tile=tileMap[ty][tx];
+        if(tile===1||tile===7){
+          checks.push({x:tx*TILE,y:ty*TILE,w:TILE,h:TILE,tx,ty});
+        }else if(tile===2){
+          const prevBottom=previousY!==undefined?previousY+h:y+h;
+          const platTop=ty*TILE;
+          if(prevBottom<=platTop+4&&y+h>platTop){
+            checks.push({x:tx*TILE,y:ty*TILE,w:TILE,h:TILE/2,tx,ty,oneway:true});
+          }
+        }
+      }
+    }
+  }
+  return checks;
+}
+
+function isSolid(tx,ty){
+  if(!tileMap||tileMap.length===0) return true;
+  if(ty<0) return false;
+  if(ty>=tileMap.length||tx<0||tx>=tileMap[0].length) return true;
+  const t=tileMap[ty][tx];
+  return t===1||t===7;
+}
+
+// ============================================================
+// SOULS-LIKE PLAYER UPDATE
+// ============================================================
+function updatePlayer(){
+  if(player.dead){
+    player.deathTimer++;
+    if(player.deathTimer>120){
+      // Respawn at bonfire
+      respawnPlayer();
+    }
+    return;
+  }
+  if(player.hurtTimer>0) player.hurtTimer--;
+  if(player.invincible>0) player.invincible--;
+  if(player.dodgeIFrames>0) player.dodgeIFrames--;
+  if(player.skillCooldown>0) player.skillCooldown--;
+
+  // Stamina regen - slower in combat, not during actions
+  const isActing = player.state==='attack_light'||player.state==='attack_heavy'||
+                   player.state==='dodge'||player.state==='parry'||player.state==='run';
+  if(!isActing){
+    player.stamina=Math.min(player.maxStamina, player.stamina+player.staminaRegen);
+  }
+
+  // Save previous Y
+  player.prevY=player.y;
+
+  // State machine
+  switch(player.state){
+    case 'dead': break;
+    case 'hurt':
+      player.stateTimer--;
+      player.vx*=0.85;
+      if(player.stateTimer<=0) player.state='idle';
+      break;
+    case 'dodge':
+      player.stateTimer--;
+      player.vx=player.dodgeDir*8;
+      player.dodgeIFrames=3;
+      if(player.stateTimer<=0){
+        player.state='idle';
+        player.vx=0;
+      }
+      break;
+    case 'attack_light':
+      player.stateTimer--;
+      player.vx*=0.6;
+      // Hit detection at specific frame
+      if(player.stateTimer===8&&!player.attackHit){
+        performAttackHit(ATTACK_LIGHT_DAMAGE,ATTACK_LIGHT_RANGE);
+      }
+      if(player.stateTimer<=0){
+        player.state='idle';
+        player.attackCombo=(player.attackCombo+1)%3;
+      }
+      break;
+    case 'attack_heavy':
+      player.stateTimer--;
+      player.vx*=0.4;
+      if(player.stateTimer===12&&!player.attackHit){
+        performAttackHit(ATTACK_HEAVY_DAMAGE,ATTACK_HEAVY_RANGE);
+      }
+      if(player.stateTimer<=0){
+        player.state='idle';
+        player.attackCombo=0;
+      }
+      break;
+    case 'parry':
+      player.stateTimer--;
+      if(player.stateTimer<=0) player.state='idle';
+      break;
+    case 'parry_success':
+      player.stateTimer--;
+      if(player.stateTimer<=0) player.state='idle';
+      break;
+    default:
+      // Normal movement
+      player.vx=0;
+      const spd = player.grounded ? 3.0 : 2.2;
+      if(keys['ArrowLeft']||keys['KeyA']){ player.vx=-spd; player.facing=-1; }
+      if(keys['ArrowRight']||keys['KeyD']){ player.vx=spd; player.facing=1; }
+
+      // JUMP - FIXED: Always responsive, uses justPressed reliably
+      if(justPressed('ArrowUp')||justPressed('KeyW')||justPressed('Space')&&false){
+        // Space is NOT jump in souls-like (Space = dodge)
+      }
+      if(justPressed('ArrowUp')||justPressed('KeyW')){
+        if(player.grounded&&player.stamina>=10){
+          player.vy=-11.0;
+          player.grounded=false;
+          player.stamina-=10;
+          playSound('jump');
+        }
+      }
+
+      // DODGE ROLL (Space key) - i-frames, costs stamina
+      if(justPressed('Space')&&player.stamina>=20){
+        player.state='dodge';
+        player.stateTimer=12;
+        player.dodgeDir=player.facing;
+        player.stamina-=20;
+        player.invincible=12;
+        player.dodgeIFrames=12;
+        playSound('dodge');
+        spawnParticle(player.x+player.w/2,player.y+player.h/2,C.goldLight,5,2);
+      }
+
+      // LIGHT ATTACK (J / KeyJ) - fast, less damage, less stamina
+      if(justPressed('KeyJ')&&player.stamina>=12&&!player.attacking){
+        player.state='attack_light';
+        player.stateTimer=15;
+        player.attackHit=false;
+        player.stamina-=12;
+        playSound('attack');
+      }
+
+      // HEAVY ATTACK (K / KeyK) - slow, more damage, more stamina
+      if(justPressed('KeyK')&&player.stamina>=25&&!player.attacking){
+        player.state='attack_heavy';
+        player.stateTimer=25;
+        player.attackHit=false;
+        player.stamina-=25;
+        playSound('heavy');
+      }
+
+      // PARRY (L / KeyL) - deflect incoming attacks, small window
+      if(justPressed('KeyL')&&player.stamina>=15){
+        player.state='parry';
+        player.stateTimer=12; // parry active window: frames 0-6
+        player.stamina-=15;
+        playSound('parry');
+      }
+
+      // SKILL (Q) - special attack
+      if(justPressed('KeyQ')&&player.skillCooldown<=0&&player.energy>=30&&player.stamina>=20){
+        player.skillCooldown=player.skillMaxCooldown;
+        player.energy-=30;
+        player.stamina-=20;
+        playSound('skill');
+        const skillBox={
+          x:player.x-60, y:player.y-20, w:120+player.w, h:player.h+40,
+        };
+        spawnParticle(player.x+player.w/2,player.y+player.h/2,C.gold,20,5,40);
+        entities.forEach(e=>{
+          if(e.type==='enemy'&&e.alive&&rectsOverlap(skillBox,e)){
+            damageEnemy(e,SKILL_DAMAGE+player.level*5);
+          }
+        });
+        if(bossActive&&boss&&boss.alive&&rectsOverlap(skillBox,boss)){
+          damageBoss(SKILL_DAMAGE+player.level*3);
+        }
+      }
+
+      // E key: interact
+      if(justPressed('KeyE')){
+        let interacted=false;
+        // Bonfire
+        const ptx=Math.floor((player.x+player.w/2)/TILE);
+        const pty=Math.floor((player.y+player.h)/TILE);
+        if(pty>=0&&pty<tileMap.length&&ptx>=0&&ptx<tileMap[0].length){
+          if(tileMap[pty][ptx]===10){
+            restAtBonfire(player.x,player.y);
+            interacted=true;
+          }
+        }
+        // NPC
+        if(!interacted){
+          entities.forEach(e=>{
+            if(interacted) return;
+            if(e.type==='npc'){
+              const dist=Math.abs((player.x+player.w/2)-(e.x+e.w/2));
+              if(dist<60){
+                startDialog(e.name,e.dialog);
+                interacted=true;
+              }
+            }
+          });
+        }
+        // Puzzle trigger
+        if(!interacted){
+          entities.forEach(e=>{
+            if(interacted) return;
+            if(e.type==='puzzleTrigger'&&!e.activated){
+              const dist=Math.abs((player.x+player.w/2)-(e.x+e.w/2));
+              if(dist<50){
+                e.activated=true;
+                initPuzzle();
+                gameState='puzzle';
+                interacted=true;
+              }
+            }
+          });
+        }
+        // Potion
+        if(!interacted&&player.potions>0&&player.hp<player.maxHp){
+          player.potions--;
+          // Estus-like: slow heal over time
+          player.hp=Math.min(player.maxHp,player.hp+40);
+          spawnFloatingText(player.x,player.y-20,'+40 HP',C.green);
+          spawnParticle(player.x+player.w/2,player.y+player.h/2,C.green,10,2);
+          playSound('pickup');
+        }
+      }
+
+      // State determination
+      if(!player.grounded&&player.vy<0) player.state='jump';
+      else if(!player.grounded) player.state='fall';
+      else if(Math.abs(player.vx)>0.5) player.state='run';
+      else player.state='idle';
+      break;
+  }
+
+  // Stamina warning
+  if(player.stamina<=0){
+    playSound('staminaWarn');
+  }
+
+  // GRAVITY - always applies
+  player.vy+=GRAVITY;
+  if(player.vy>MAX_FALL) player.vy=MAX_FALL;
+
+  // Move X
+  player.x+=player.vx;
+  const colsX=tileCollision(player.x,player.y,player.w,player.h,player.prevY);
+  colsX.forEach(c=>{
+    if(c.oneway) return;
+    if(player.vx>0) player.x=c.x-player.w;
+    else if(player.vx<0) player.x=c.x+c.w;
+  });
+
+  // Move Y
+  player.y+=player.vy;
+  player.grounded=false;
+  const colsY=tileCollision(player.x,player.y,player.w,player.h,player.prevY);
+  colsY.forEach(c=>{
+    if(player.vy>0){
+      player.y=c.y-player.h;
+      player.vy=0;
+      player.grounded=true;
+    }else if(player.vy<0&&!c.oneway){
+      player.y=c.y+c.h;
+      player.vy=0;
+    }
+  });
+
+  // Item pickup
+  entities.forEach(e=>{
+    if(e.type==='item'&&!e.collected&&rectsOverlap(player,e)){
+      e.collected=true;
+      playSound('pickup');
+      switch(e.itemType){
+        case 'potion': player.potions++; spawnFloatingText(e.x,e.y-10,'+Ramuan',C.green); break;
+        case 'kristal': player.energy=Math.min(player.maxEnergy,player.energy+50); spawnFloatingText(e.x,e.y-10,'+Energi',C.cyan); break;
+        case 'kunci': player.keys++; spawnFloatingText(e.x,e.y-10,'+Kunci',C.gold); break;
+        case 'soul': soulsCount+=25; spawnFloatingText(e.x,e.y-10,'+25 Jiwa',C.goldLight); break;
+        case 'rupiah': player.rupiah+=25; spawnFloatingText(e.x,e.y-10,'+25 Rupiah',C.goldLight); break;
+      }
+    }
+  });
+
+  // Fall death
+  if(player.y>tileMap.length*TILE+100){
+    playerDie();
+  }
+
+  // Energy regen
+  if(player.energy<player.maxEnergy) player.energy+=0.05;
+
+  // Animation
+  player.animTimer++;
+  if(player.animTimer>8){
+    player.animTimer=0;
+    player.animFrame=(player.animFrame+1)%4;
+  }
+
+  // Boss trigger
+  if(player.x>68*TILE&&puzzleState&&puzzleState.solved&&!bossActive&&boss&&boss.alive){
+    bossActive=true;
+    playSound('boss');
+    showBossIntro();
+  }
+}
+
+// Attack constants
+const ATTACK_LIGHT_DAMAGE=12;
+const ATTACK_LIGHT_RANGE=45;
+const ATTACK_HEAVY_DAMAGE=28;
+const ATTACK_HEAVY_RANGE=55;
+const SKILL_DAMAGE=40;
+
+function performAttackHit(damage,range){
+  player.attackHit=true;
+  const atkBox={
+    x:player.facing>0?player.x+player.w:player.x-range,
+    y:player.y-5, w:range, h:player.h+10,
+  };
+  let hitSomething=false;
+  entities.forEach(e=>{
+    if(e.type==='enemy'&&e.alive&&rectsOverlap(atkBox,e)){
+      damageEnemy(e,damage+player.level*2);
+      hitSomething=true;
+    }
+  });
+  if(bossActive&&boss&&boss.alive&&rectsOverlap(atkBox,boss)){
+    damageBoss(damage+player.level*2);
+    hitSomething=true;
+  }
+  if(hitSomething){
+    shakeTimer=4; shakeIntensity=damage>20?4:2;
+  }
+}
+
+// PARRY CHECK - called from enemy attack logic
+function checkParry(attacker){
+  if(player.state==='parry'&&player.stateTimer>=6){
+    // Successful parry!
+    player.state='parry_success';
+    player.stateTimer=15;
+    playSound('parry');
+    spawnParticle(player.x+player.w/2,player.y+player.h/2,C.goldLight,15,4,30);
+    spawnFloatingText(player.x,player.y-30,'PARRY!',C.goldLight,18);
+    // Stun the attacker
+    if(attacker.stunTimer!==undefined) attacker.stunTimer=40;
+    if(attacker.invincible!==undefined) attacker.invincible=0;
+    // Stamina refund
+    player.stamina=Math.min(player.maxStamina,player.stamina+10);
+    return true;
+  }
+  return false;
+}
+
+function damagePlayer(amount){
+  if(player.dodgeIFrames>0||player.dead) return;
+  if(player.state==='dodge') return;
+  if(player.invincible>0) return;
+  player.hp-=amount;
+  player.invincible=30;
+  player.hurtTimer=15;
+  player.state='hurt';
+  player.stateTimer=12;
+  playSound('damage');
+  spawnParticle(player.x+player.w/2,player.y+player.h/2,C.red,8,3);
+  shakeTimer=8; shakeIntensity=4;
+  spawnFloatingText(player.x,player.y-20,`-${amount}`,C.red,16);
+  if(player.hp<=0){
+    player.hp=0;
+    playerDie();
+  }
+}
+
+function playerDie(){
+  if(player.dead) return;
+  player.dead=true;
+  player.deathTimer=0;
+  player.state='dead';
+  playSound('death');
+  spawnParticle(player.x+player.w/2,player.y+player.h/2,C.red,40,6,60);
+  deathCount++;
+  // Drop souls at bloodstain
+  if(soulsCount>0){
+    player.bloodstainSouls=soulsCount;
+    player.bloodstainPos={x:player.x,y:player.y};
+    soulsCount=0;
+  }
+}
+
+function respawnPlayer(){
+  player.dead=false;
+  player.deathTimer=0;
+  player.hp=player.maxHp;
+  player.stamina=player.maxStamina;
+  player.energy=player.maxEnergy;
+  player.invincible=60;
+  player.state='idle';
+  player.vx=0;
+  player.vy=0;
+  if(player.checkpoint){
+    player.x=player.checkpoint.x;
+    player.y=player.checkpoint.y;
+  }else{
+    player.x=80;
+    player.y=GROUND_Y-40;
+  }
+  player.prevY=player.y;
+  // Reset enemies
+  spawnEntities();
+  gameState='playing';
+}
+
+function restAtBonfire(px,py){
+  player.hp=player.maxHp;
+  player.stamina=player.maxStamina;
+  player.energy=player.maxEnergy;
+  player.potions=3;
+  player.checkpoint={x:px,y:py};
+  lastBonfire={x:px,y:py};
+  playSound('bonfire');
+  spawnParticle(px+player.w/2,py+player.h/2,C.goldLight,20,3,40);
+  spawnFloatingText(px,py-30,'Api Perapian',C.goldLight);
+  // Recover bloodstain souls
+  if(player.bloodstainSouls>0&&player.bloodstainPos){
+    const dist=Math.abs(px-player.bloodstainPos.x)+Math.abs(py-player.bloodstainPos.y);
+    if(dist<200){
+      soulsCount+=player.bloodstainSouls;
+      spawnFloatingText(px,py-50,`+${player.bloodstainSouls} Jiwa`,C.goldLight);
+      player.bloodstainSouls=0;
+      player.bloodstainPos=null;
+    }
+  }
+  // Respawn enemies
+  spawnEntities();
+}
+
+function damageEnemy(e,amount){
+  e.hp-=amount;
+  e.hurtTimer=10;
+  e.stunTimer=e.stunTimer?Math.max(e.stunTimer,8):8;
+  playSound('hit');
+  spawnParticle(e.x+e.w/2,e.y+e.h/2,C.orange,6,3);
+  spawnFloatingText(e.x+e.w/2,e.y-10,`-${amount}`,C.goldLight);
+  shakeTimer=3; shakeIntensity=2;
+  if(e.hp<=0){
+    e.alive=false;
+    spawnParticle(e.x+e.w/2,e.y+e.h/2,C.stone,15,4,40);
+    const expGain=e.enemyType==='patung'?20:10;
+    const soulGain=e.enemyType==='patung'?30:15;
+    gainExp(expGain);
+    soulsCount+=soulGain;
+    spawnFloatingText(e.x,e.y-20,`+${soulGain} Jiwa`,C.goldLight);
+  }
+}
+
+function damageBoss(amount){
+  if(!boss||boss.invincible>0) return;
+  boss.hp-=amount;
+  boss.hurtTimer=8;
+  boss.invincible=20;
+  boss.stunTimer=12;
+  playSound('hit');
+  spawnParticle(boss.x+boss.w/2,boss.y+boss.h/2,C.orange,8,4);
+  spawnFloatingText(boss.x+boss.w/2,boss.y-10,`-${amount}`,C.goldLight);
+  shakeTimer=5; shakeIntensity=3;
+  if(boss.hp<=0){
+    boss.alive=false;
+    bossActive=false;
+    spawnParticle(boss.x+boss.w/2,boss.y+boss.h/2,C.gold,40,6,60);
+    gainExp(100);
+    soulsCount+=100;
+    player.artifacts++;
+    spawnFloatingText(boss.x,boss.y-30,'+100 Jiwa',C.goldLight);
+    setTimeout(()=>{ gameState='victory'; },1500);
+  }
+}
+
+function gainExp(amount){
+  player.exp+=amount;
+  while(player.exp>=player.expNext){
+    player.exp-=player.expNext;
+    player.level++;
+    player.expNext=Math.floor(player.expNext*1.5);
+    player.maxHp+=10;
+    player.hp=player.maxHp;
+    player.maxStamina+=5;
+    player.stamina=player.maxStamina;
+    player.maxEnergy+=5;
+    player.energy=player.maxEnergy;
+    spawnFloatingText(player.x,player.y-50,`LEVEL UP! Lv.${player.level}`,C.gold,16);
+    spawnParticle(player.x+player.w/2,player.y+player.h/2,C.gold,25,5,50);
+  }
+}
+
+// ============================================================
+// SOULS-LIKE ENEMY AI
+// ============================================================
+function updateEnemies(){
+  entities.forEach(e=>{
+    if(e.type!=='enemy'||!e.alive) return;
+    if(e.hurtTimer>0) e.hurtTimer--;
+    if(e.stunTimer>0){e.stunTimer--;return;}
+
+    e.prevY=e.y;
+    // Gravity
+    e.vy+=GRAVITY;
+    if(e.vy>MAX_FALL) e.vy=MAX_FALL;
+
+    const dx=(player.x+player.w/2)-(e.x+e.w/2);
+    const dy=(player.y+player.h/2)-(e.y+e.h/2);
+    const dist=Math.sqrt(dx*dx+dy*dy);
+
+    // Telegraph / attack state
+    if(e.isAttacking){
+      e.attackStateTimer--;
+      if(e.attackStateTimer===5){
+        // Active hit frame
+        const atkBox={
+          x:e.facing>0?e.x+e.w:e.x-e.attackRange,
+          y:e.y-5, w:e.attackRange, h:e.h+10,
+        };
+        if(rectsOverlap(player,atkBox)){
+          if(!checkParry(e)){
+            damagePlayer(e.damage);
+          }
+        }
+      }
+      if(e.attackStateTimer<=0){
+        e.isAttacking=false;
+        e.attackCooldown=60+Math.random()*30;
+        e.isTelegraphing=false;
+      }
+      // Don't move while attacking
+      e.vx=0;
+    }else if(e.isTelegraphing){
+      // Telegraph: wind-up animation before attack
+      e.telegraphTimer--;
+      e.vx=0;
+      if(e.telegraphTimer<=0){
+        e.isAttacking=true;
+        e.attackStateTimer=12;
+        e.isTelegraphing=false;
+      }
+    }else if(e.ai==='chase'&&dist<e.aggroRange&&!player.dead){
+      // Chase the player
+      e.facing=dx>0?1:-1;
+      if(dist>e.attackRange+5){
+        e.vx=e.facing*(e.enemyType==='patung'?1.5:2.0);
+      }else{
+        // In attack range - telegraph then attack
+        e.vx=0;
+        e.attackCooldown--;
+        if(e.attackCooldown<=0){
+          e.isTelegraphing=true;
+          e.telegraphTimer=20; // telegraph duration
+        }
+      }
+    }else{
+      // Patrol
+      e.x+=e.vx;
+      if(e.x<=e.patrol.left||e.x+e.w>=e.patrol.right){
+        e.vx=-e.vx;
+        e.facing=e.vx>0?1:-1;
+      }
+      // Aggro check
+      if(e.ai==='chase'&&dist<e.aggroRange&&!player.dead){
+        // Switch to chase
+      }
+    }
+
+    // Collision X
+    if(!e.isAttacking&&!e.isTelegraphing){
+      e.x+=e.vx;
+    }
+    const colsX=tileCollision(e.x,e.y,e.w,e.h,e.prevY);
+    colsX.forEach(c=>{
+      if(c.oneway) return;
+      if(e.vx>0) e.x=c.x-e.w;
+      else if(e.vx<0) e.x=c.x+c.w;
+      if(e.ai==='patrol'){
+        e.vx=-e.vx;
+        e.facing=e.vx>0?1:-1;
+      }
+    });
+
+    // Move Y
+    e.y+=e.vy;
+    e.grounded=false;
+    const colsY=tileCollision(e.x,e.y,e.w,e.h,e.prevY);
+    colsY.forEach(c=>{
+      if(e.vy>0){e.y=c.y-e.h;e.vy=0;e.grounded=true;}
+      else if(e.vy<0&&!c.oneway){e.y=c.y+c.h;e.vy=0;}
+    });
+
+    // Contact damage (very low - souls-like relies on attack hits)
+    if(rectsOverlap(player,e)&&player.invincible<=0&&player.dodgeIFrames<=0&&!player.dead){
+      damagePlayer(3); // Minor contact damage
+    }
+
+    // Animation
+    e.animTimer++;
+    if(e.animTimer>10){e.animTimer=0;e.animFrame=(e.animFrame+1)%2;}
+  });
+}
+
+// ============================================================
+// SOULS-LIKE BOSS AI
+// ============================================================
+function updateBoss(){
+  if(!boss||!boss.alive||!bossActive) return;
+  if(boss.hurtTimer>0) boss.hurtTimer--;
+  if(boss.invincible>0) boss.invincible--;
+  if(boss.stunTimer>0){boss.stunTimer--;return;}
+
+  boss.prevY=boss.y;
+  boss.vy+=GRAVITY;
+  if(boss.vy>MAX_FALL) boss.vy=MAX_FALL;
+
+  const hpPct=boss.hp/boss.maxHp;
+  const dx=(player.x+player.w/2)-(boss.x+boss.w/2);
+  const dist=Math.abs(dx);
+
+  // Boss attack state machine
+  if(boss.isAttacking){
+    boss.attackStateTimer--;
+    // Hit at specific frames depending on pattern
+    if(boss.attackPattern===0&&boss.attackStateTimer===4){
+      // Slam - wide hitbox
+      const atkBox={
+        x:boss.facing>0?boss.x+boss.w:boss.x-70,
+        y:boss.y-10, w:70, h:boss.h+20,
+      };
+      if(rectsOverlap(player,atkBox)){
+        if(!checkParry(boss)){
+          damagePlayer(boss.damage);
+        }
+      }
+      spawnParticle(boss.x+boss.w/2,boss.y+boss.h,C.stone,12,4);
+      shakeTimer=8; shakeIntensity=4;
+      playSound('hit');
+    }else if(boss.attackPattern===1){
+      // Multi-hit combo
+      if(boss.attackStateTimer===6||boss.attackStateTimer===2){
+        const atkBox={
+          x:boss.facing>0?boss.x+boss.w:boss.x-55,
+          y:boss.y-5, w:55, h:boss.h+10,
+        };
+        if(rectsOverlap(player,atkBox)){
+          if(!checkParry(boss)){
+            damagePlayer(boss.damage-5);
+          }
+        }
+        playSound('hit');
+      }
+    }else if(boss.attackPattern===2&&boss.attackStateTimer===3){
+      // Ranged
+      for(let i=0;i<3;i++){
+        const angle=Math.PI/2+(i-1)*0.3;
+        particles.push({
+          x:boss.x+boss.w/2, y:boss.y,
+          vx:Math.cos(angle)*-boss.facing*4,
+          vy:Math.sin(angle)*-4,
+          life:60, maxLife:60, color:C.stoneDark, size:6,
+          isProjectile:true, damage:15,
+        });
+      }
+      playSound('hit');
+    }
+    if(boss.attackStateTimer<=0){
+      boss.isAttacking=false;
+      boss.attackTimer=0;
+      boss.isTelegraphing=false;
+    }
+    boss.vx=0;
+  }else if(boss.isTelegraphing){
+    boss.telegraphTimer--;
+    boss.vx=0;
+    if(boss.telegraphTimer<=0){
+      boss.isAttacking=true;
+      boss.attackStateTimer=15;
+      boss.isTelegraphing=false;
+    }
+  }else{
+    // Chase player
+    boss.facing=dx>0?1:-1;
+    let moveSpeed=hpPct<0.5?2.5:1.5;
+    if(dist>60){
+      boss.vx=boss.facing*moveSpeed;
+    }else{
+      boss.vx=0;
+      boss.attackTimer++;
+      const attackDelay=hpPct<0.5?50:70;
+      if(boss.attackTimer>=attackDelay){
+        // Choose attack pattern
+        boss.attackPattern=(boss.attackPattern+1)%3;
+        if(hpPct>=0.5&&boss.attackPattern===2) boss.attackPattern=0; // No ranged in phase 1
+        boss.isTelegraphing=true;
+        boss.telegraphTimer=25;
+        boss.attackTimer=0;
+      }
+    }
+  }
+
+  // Move X
+  boss.x+=boss.vx;
+  const colsX=tileCollision(boss.x,boss.y,boss.w,boss.h,boss.prevY);
+  colsX.forEach(c=>{
+    if(c.oneway) return;
+    if(boss.vx>0) boss.x=c.x-boss.w;
+    else if(boss.vx<0) boss.x=c.x+c.w;
+  });
+
+  // Move Y
+  boss.y+=boss.vy;
+  boss.grounded=false;
+  const colsY=tileCollision(boss.x,boss.y,boss.w,boss.h,boss.prevY);
+  colsY.forEach(c=>{
+    if(boss.vy>0){boss.y=c.y-boss.h;boss.vy=0;boss.grounded=true;}
+    else if(boss.vy<0&&!c.oneway){boss.y=c.y+c.h;boss.vy=0;}
+  });
+
+  // Contact damage (boss deals more)
+  if(rectsOverlap(player,boss)&&player.invincible<=0&&player.dodgeIFrames<=0&&!player.dead){
+    damagePlayer(8);
+  }
+
+  // Animation
+  boss.animTimer++;
+  if(boss.animTimer>12){boss.animTimer=0;boss.animFrame=(boss.animFrame+1)%2;}
+}
+
+// ---- DIALOG ----
+function startDialog(speaker,lines,callback){
+  currentDialog={speaker,lines,lineIndex:0,charIndex:0,timer:0,done:false};
+  dialogCallback=callback||null;
+  gameState='dialog';
+  playSound('dialog');
+}
+
+function updateDialog(){
+  if(!currentDialog) return;
+  currentDialog.timer++;
+  if(currentDialog.timer%2===0&&currentDialog.charIndex<currentDialog.lines[currentDialog.lineIndex].length){
+    currentDialog.charIndex++;
+  }
+  if(currentDialog.charIndex>=currentDialog.lines[currentDialog.lineIndex].length){
+    currentDialog.done=true;
+  }
+  if(justPressed('KeyE')||justPressed('Enter')){
+    if(!currentDialog.done){
+      currentDialog.charIndex=currentDialog.lines[currentDialog.lineIndex].length;
+      currentDialog.done=true;
+    }else{
+      currentDialog.lineIndex++;
+      currentDialog.charIndex=0;
+      currentDialog.done=false;
+      if(currentDialog.lineIndex>=currentDialog.lines.length){
+        currentDialog=null;
+        gameState='playing';
+        if(dialogCallback) dialogCallback();
+      }else{
+        playSound('dialog');
+      }
+    }
+  }
+}
+
+// ---- BOSS INTRO ----
+let bossIntroTimer=0;
+function showBossIntro(){
+  gameState='bossIntro';
+  bossIntroTimer=0;
+}
+
+// ---- UPDATE CAMERA ----
+function updateCamera(){
+  if(!tileMap||tileMap.length===0) return;
+  const targetX=player.x+player.w/2-GAME_W/2;
+  const targetY=player.y+player.h/2-GAME_H/2;
+  camera.x+=(targetX-camera.x)*0.08;
+  camera.y+=(targetY-camera.y)*0.08;
+  camera.x=Math.max(0,Math.min(tileMap[0].length*TILE-GAME_W,camera.x));
+  camera.y=Math.max(0,Math.min(tileMap.length*TILE-GAME_H,camera.y));
+}
+
+// ---- UPDATE PARTICLES ----
+function updateParticles(){
+  particles=particles.filter(p=>{
+    p.x+=p.vx; p.y+=p.vy;
+    if(p.isProjectile) p.vy+=0.1;
+    else p.vy+=0.05;
+    p.life--;
+    if(p.isProjectile&&p.damage){
+      const pb={x:p.x-p.size,y:p.y-p.size,w:p.size*2,h:p.size*2};
+      if(rectsOverlap(player,pb)&&player.invincible<=0&&player.dodgeIFrames<=0){
+        if(!checkParry(null)){
+          damagePlayer(p.damage);
+        }
+        return false;
+      }
+    }
+    return p.life>0;
+  });
+  floatingTexts=floatingTexts.filter(ft=>{
+    ft.y+=ft.vy;
+    ft.life--;
+    return ft.life>0;
+  });
+}
+
+// ---- DRAW LEVEL ----
+function drawLevel(){
+  if(!tileMap||tileMap.length===0) return;
+  const H=tileMap.length, W=tileMap[0].length;
+  const startTX=Math.max(0,Math.floor(camera.x/TILE));
+  const endTX=Math.min(W,Math.ceil((camera.x+GAME_W)/TILE)+1);
+  const startTY=Math.max(0,Math.floor(camera.y/TILE));
+  const endTY=Math.min(H,Math.ceil((camera.y+GAME_H)/TILE)+1);
+
+  for(let ty=startTY;ty<endTY;ty++){
+    for(let tx=startTX;tx<endTX;tx++){
+      const tile=tileMap[ty][tx];
+      const sx=tx*TILE-camera.x;
+      const sy=ty*TILE-camera.y;
+      if(tile===0) continue;
+
+      if(tile===1){
+        drawRect(sx,sy,TILE,TILE,C.stoneDark);
+        drawRect(sx+1,sy+1,TILE-2,TILE-2,C.stone);
+        ctx.fillStyle=C.stoneLight+'30';
+        ctx.fillRect(sx+2,sy+2,TILE-4,2);
+        ctx.fillRect(sx+2,sy+2,2,TILE-4);
+        if((tx+ty)%4===0){
+          ctx.fillStyle=C.gold+'15';
+          ctx.fillRect(sx+4,sy+4,TILE-8,TILE-8);
+        }
+      }else if(tile===2){
+        drawRect(sx,sy,TILE,TILE/2,C.stone);
+        drawRect(sx,sy,TILE,3,C.gold+'40');
+        ctx.fillStyle=C.stoneDark;
+        ctx.fillRect(sx+TILE/2-2,sy+TILE/2,4,TILE/2);
+      }else if(tile===10){
+        // BONFIRE - warm golden glow
+        const glowIntensity=Math.sin(gameTime*0.08)*0.3+0.7;
+        ctx.fillStyle=`rgba(212,175,55,${glowIntensity*0.1})`;
+        ctx.fillRect(sx-8,sy-8,TILE+16,TILE+16);
+        ctx.fillStyle=`rgba(255,150,50,${glowIntensity*0.15})`;
+        ctx.fillRect(sx-4,sy-4,TILE+8,TILE+8);
+        // Base
+        drawRect(sx+4,sy+12,TILE-8,TILE-12,C.stoneDark);
+        drawRect(sx+6,sy+14,TILE-12,TILE-14,C.stone);
+        // Fire
+        const flameH=8+Math.sin(gameTime*0.2)*4;
+        const flameW=6+Math.sin(gameTime*0.15)*2;
+        ctx.fillStyle='#FF6600CC';
+        ctx.beginPath();
+        ctx.ellipse(sx+TILE/2,sy+10-flameH/2,flameW,flameH,0,0,Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle='#FFAA0088';
+        ctx.beginPath();
+        ctx.ellipse(sx+TILE/2,sy+8-flameH/3,flameW*0.6,flameH*0.6,0,0,Math.PI*2);
+        ctx.fill();
+        // Embers
+        if(gameTime%10===0){
+          spawnParticle(sx+TILE/2+camera.x,sy+camera.y,'#FF8800',1,1.5,25);
+        }
+      }
+    }
+  }
+
+  // Bloodstain
+  if(player.bloodstainPos&&player.bloodstainSouls>0){
+    const bx=player.bloodstainPos.x-camera.x;
+    const by=player.bloodstainPos.y-camera.y;
+    const bGlow=Math.sin(gameTime*0.1)*0.3+0.7;
+    ctx.fillStyle=`rgba(100,0,0,${bGlow*0.3})`;
+    ctx.fillRect(bx-5,by+player.h-5,player.w+10,10);
+    ctx.fillStyle=`rgba(200,0,0,${bGlow*0.5})`;
+    ctx.fillRect(bx,by+player.h-3,player.w,6);
+  }
+}
+
+// ---- DRAW BACKGROUND ----
+function drawBackground(){
+  const grad=ctx.createLinearGradient(0,0,0,GAME_H);
+  grad.addColorStop(0,'#0D0A1A');
+  grad.addColorStop(0.5,'#1A0A2E');
+  grad.addColorStop(1,'#0A0A1A');
+  ctx.fillStyle=grad;
+  ctx.fillRect(0,0,GAME_W,GAME_H);
+
+  ctx.fillStyle='#FFFFFF15';
+  for(let i=0;i<40;i++){
+    const x=(i*137+gameTime*0.02)%GAME_W;
+    const y=(i*97)%(GAME_H*0.6);
+    const s=(Math.sin(gameTime*0.03+i)+1)*1.5;
+    ctx.fillRect(x,y,s,s);
+  }
+
+  ctx.fillStyle='#1A1020';
+  ctx.beginPath();
+  ctx.moveTo(0,GAME_H);
+  for(let x=0;x<=GAME_W;x+=40){
+    const h=Math.sin((x+camera.x*0.1)*0.01)*60+Math.sin((x+camera.x*0.1)*0.025)*30;
+    ctx.lineTo(x,GAME_H-120+h);
+  }
+  ctx.lineTo(GAME_W,GAME_H);
+  ctx.fill();
+
+  ctx.fillStyle='#120A18';
+  const candiX=200-camera.x*0.15;
+  for(let i=0;i<3;i++){
+    const bx=candiX+i*120;
+    const bh=60+i*15;
+    ctx.beginPath();
+    ctx.moveTo(bx,GAME_H-60);
+    ctx.lineTo(bx+30,GAME_H-60-bh);
+    ctx.lineTo(bx+40,GAME_H-60-bh-15);
+    ctx.lineTo(bx+50,GAME_H-60-bh);
+    ctx.lineTo(bx+80,GAME_H-60);
+    ctx.fill();
+  }
+
+  ctx.fillStyle='#0F0818';
+  ctx.beginPath();
+  ctx.moveTo(0,GAME_H);
+  for(let x=0;x<=GAME_W;x+=30){
+    const h=Math.sin((x+camera.x*0.3)*0.015)*40+Math.sin((x+camera.x*0.3)*0.04)*20;
+    ctx.lineTo(x,GAME_H-60+h);
+  }
+  ctx.lineTo(GAME_W,GAME_H);
+  ctx.fill();
+}
+
+// ---- DRAW PLAYER ----
+function drawPlayer(){
+  if(player.dead&&player.deathTimer>30) return; // Fade out
+  const px=player.x-camera.x;
+  const py=player.y-camera.y;
+  const f=player.facing;
+
+  // Flicker when invincible
+  if(player.invincible>0&&Math.floor(player.invincible/3)%2===0) return;
+
+  ctx.save();
+  ctx.translate(px+player.w/2,py+player.h/2);
+  ctx.scale(f,1);
+  ctx.translate(-player.w/2,-player.h/2);
+
+  // Death fade
+  if(player.dead){
+    ctx.globalAlpha=Math.max(0,1-player.deathTimer/30);
+  }
+
+  const bodyColor=player.hurtTimer>0?C.red:'#D4A574';
+  const clothColor=player.state==='dodge'?C.gold+'80':'#8B4513';
+
+  // Dodge roll visual
+  if(player.state==='dodge'){
+    const rollAngle=(1-player.stateTimer/12)*Math.PI*2;
+    ctx.rotate(rollAngle);
+  }
+
+  // Legs
+  const legOffset=player.state==='run'?Math.sin(player.animFrame*1.5)*4:0;
+  drawRect(4,28,6,12+legOffset,bodyColor);
+  drawRect(14,28,6,12-legOffset,bodyColor);
+
+  // Batik sarung
+  drawRect(2,22,20,10,clothColor);
+  ctx.fillStyle=C.gold+'40';
+  ctx.fillRect(4,24,3,2);
+  ctx.fillRect(10,24,3,2);
+  ctx.fillRect(16,24,3,2);
+
+  // Torso
+  drawRect(4,10,16,14,bodyColor);
+
+  // Head
+  drawRect(5,0,14,12,bodyColor);
+  // Blangkon
+  drawRect(4,-2,16,5,'#3D2B1F');
+  drawRect(8,-4,8,3,'#3D2B1F');
+
+  // Eyes
+  ctx.fillStyle='#000';
+  ctx.fillRect(10,4,3,2);
+  ctx.fillRect(16,4,3,2);
+
+  // Keris
+  if(player.state!=='attack_light'&&player.state!=='attack_heavy'){
+    drawRect(18,18,3,14,C.goldDark);
+    drawRect(17,16,5,3,C.gold);
+  }
+
+  // Attack effects
+  if(player.state==='attack_light'){
+    const atkProgress=1-player.stateTimer/15;
+    const slashX=18+atkProgress*30;
+    ctx.strokeStyle=C.gold+'AA';
+    ctx.lineWidth=3;
+    ctx.beginPath();
+    ctx.arc(slashX,18,15+atkProgress*10,-0.8,0.8);
+    ctx.stroke();
+    ctx.strokeStyle=C.goldLight+'44';
+    ctx.lineWidth=6;
+    ctx.beginPath();
+    ctx.arc(slashX-5,18,12+atkProgress*12,-0.5,0.5);
+    ctx.stroke();
+    // Keris extended
+    drawRect(20,10,4,20,C.goldLight);
+  }
+
+  if(player.state==='attack_heavy'){
+    const atkProgress=1-player.stateTimer/25;
+    const slashX=18+atkProgress*35;
+    // Heavy slash - bigger, reddish
+    ctx.strokeStyle='#FF8800AA';
+    ctx.lineWidth=5;
+    ctx.beginPath();
+    ctx.arc(slashX,18,20+atkProgress*15,-1.0,1.0);
+    ctx.stroke();
+    ctx.strokeStyle=C.gold+'66';
+    ctx.lineWidth=8;
+    ctx.beginPath();
+    ctx.arc(slashX-5,18,15+atkProgress*18,-0.7,0.7);
+    ctx.stroke();
+    // Keris extended (heavier)
+    drawRect(20,8,5,24,C.goldLight);
+    drawRect(19,6,7,4,C.orange);
+  }
+
+  // Parry shield effect
+  if(player.state==='parry'&&player.stateTimer>=6){
+    ctx.strokeStyle=C.gold+'CC';
+    ctx.lineWidth=3;
+    ctx.beginPath();
+    ctx.arc(5,18,20,Math.PI*0.7,Math.PI*1.3);
+    ctx.stroke();
+    ctx.fillStyle=C.gold+'33';
+    ctx.beginPath();
+    ctx.arc(5,18,20,Math.PI*0.7,Math.PI*1.3);
+    ctx.fill();
+  }
+
+  // Parry success flash
+  if(player.state==='parry_success'){
+    ctx.fillStyle=C.goldLight+'44';
+    ctx.beginPath();
+    ctx.arc(player.w/2,player.h/2,30,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  // Dodge trail
+  if(player.state==='dodge'){
+    ctx.globalAlpha=0.3;
+    drawRect(-10,5,player.w,player.h-5,C.gold);
+    ctx.globalAlpha=1;
+  }
+
+  ctx.restore();
+}
+
+// ---- DRAW ENEMIES ----
+function drawEnemies(){
+  entities.forEach(e=>{
+    if(e.type!=='enemy'||!e.alive) return;
+    const ex=e.x-camera.x;
+    const ey=e.y-camera.y;
+    const f=e.facing;
+
+    ctx.save();
+    ctx.translate(ex+e.w/2,ey+e.h/2);
+    ctx.scale(f,1);
+    ctx.translate(-e.w/2,-e.h/2);
+
+    const isHurt=e.hurtTimer>0;
+    const isTelegraph=e.isTelegraphing;
+
+    if(e.enemyType==='patung'){
+      // Stone guardian - larger
+      const bodyC=isHurt?C.red:C.stone;
+      drawRect(2,8,24,18,bodyC);
+      drawRect(4,0,20,12,bodyC);
+      // Head crest
+      drawRect(6,-4,16,5,C.stoneDark);
+      // Eyes
+      ctx.fillStyle=isTelegraph?'#FF4400':'#FFaa00';
+      ctx.fillRect(8,4,4,3);
+      ctx.fillRect(16,4,4,3);
+      // Legs
+      drawRect(4,26,8,8,C.stoneDark);
+      drawRect(14,26,8,8,C.stoneDark);
+      // Weapon
+      drawRect(24,6,4,20,C.goldDark);
+      drawRect(22,4,8,4,C.gold);
+      // Telegraph indicator
+      if(isTelegraph){
+        ctx.fillStyle='#FF440044';
+        ctx.fillRect(-4,-8,e.w+8,e.h+16);
+        drawText('!',e.w/2,-12,16,'#FF4400','center');
+      }
+      // HP bar
+      if(e.hp<e.maxHp){
+        const hpPct=e.hp/e.maxHp;
+        drawRect(0,-10,e.w,3,'#440000');
+        drawRect(0,-10,e.w*hpPct,3,C.red);
+      }
+    }else{
+      // batu_kecil - small stone creature
+      const bodyC=isHurt?C.red:C.stoneLight;
+      drawRect(2,4,16,14,bodyC);
+      drawRect(4,0,12,6,bodyC);
+      ctx.fillStyle=isTelegraph?'#FF4400':'#660000';
+      ctx.fillRect(6,2,3,2);
+      ctx.fillRect(12,2,3,2);
+      drawRect(4,18,6,6,C.stoneDark);
+      drawRect(12,18,6,6,C.stoneDark);
+      if(isTelegraph){
+        ctx.fillStyle='#FF440044';
+        ctx.fillRect(-3,-6,e.w+6,e.h+12);
+        drawText('!',e.w/2,-10,14,'#FF4400','center');
+      }
+      if(e.hp<e.maxHp){
+        const hpPct=e.hp/e.maxHp;
+        drawRect(0,-8,e.w,2,'#440000');
+        drawRect(0,-8,e.w*hpPct,2,C.red);
+      }
+    }
+
+    // Stun visual
+    if(e.stunTimer>0){
+      ctx.strokeStyle=C.goldLight+'88';
+      ctx.lineWidth=2;
+      const r=8+Math.sin(gameTime*0.3)*3;
+      ctx.beginPath();
+      ctx.arc(e.w/2,-5,r,0,Math.PI*2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  });
+}
+
+// ---- DRAW BOSS ----
+function drawBoss(){
+  if(!boss||!boss.alive) return;
+  const bx=boss.x-camera.x;
+  const by=boss.y-camera.y;
+  const f=boss.facing;
+
+  ctx.save();
+  ctx.translate(bx+boss.w/2,by+boss.h/2);
+  ctx.scale(f,1);
+  ctx.translate(-boss.w/2,-boss.h/2);
+
+  const isHurt=boss.hurtTimer>0;
+  const hpPct=boss.hp/boss.maxHp;
+  const isPhase2=hpPct<0.5;
+
+  const bodyC=isHurt?C.red:(isPhase2?'#5A3030':C.stoneDark);
+  // Body
+  drawRect(4,10,40,36,bodyC);
+  // Head
+  drawRect(8,0,32,16,bodyC);
+  // Crown
+  drawRect(6,-8,36,10,C.goldDark);
+  drawRect(12,-12,24,6,C.gold);
+  // Eyes - red in phase 2
+  ctx.fillStyle=isPhase2?'#FF0000':'#FF8800';
+  ctx.fillRect(14,4,6,4);
+  ctx.fillRect(28,4,6,4);
+  // Arms
+  drawRect(-4,14,10,20,bodyC);
+  drawRect(42,14,10,20,bodyC);
+  // Legs
+  drawRect(8,46,14,10,C.stone);
+  drawRect(26,46,14,10,C.stone);
+  // Weapon - large mace
+  drawRect(48,4,6,30,C.goldDark);
+  drawRect(44,0,14,8,C.gold);
+
+  // Telegraph
+  if(boss.isTelegraphing){
+    ctx.fillStyle='#FF440066';
+    ctx.fillRect(-8,-16,boss.w+16,boss.h+32);
+    drawText('!!',boss.w/2,-20,20,'#FF4400','center');
+  }
+
+  // Phase 2 aura
+  if(isPhase2){
+    const aura=Math.sin(gameTime*0.1)*0.2+0.3;
+    ctx.fillStyle=`rgba(255,0,0,${aura*0.15})`;
+    ctx.fillRect(-10,-10,boss.w+20,boss.h+20);
+  }
+
+  ctx.restore();
+
+  // Boss HP bar (top of screen)
+  if(bossActive){
+    const barW=400, barH=16;
+    const barX=(GAME_W-barW)/2, barY=30;
+    drawRect(barX-2,barY-2,barW+4,barH+4,'#00000088',4);
+    drawRect(barX,barY,barW,barH,'#440000',4);
+    drawRect(barX,barY,barW*hpPct,barH,isPhase2?'#CC0000':'#CC4400',4);
+    drawText('Penjaga Candi',barX+barW/2,barY+barH/2+1,10,C.text,'center');
+  }
+}
+
+// ---- DRAW ITEMS ----
+function drawItems(){
+  entities.forEach(e=>{
+    if(e.type!=='item'||e.collected) return;
+    const ix=e.x-camera.x;
+    const iy=e.y-camera.y+Math.sin(gameTime*0.05+e.bobOffset)*4;
+    switch(e.itemType){
+      case 'potion':
+        drawRect(ix+2,iy+2,12,12,'#00AA44',3);
+        drawRect(ix+4,iy,8,4,'#00CC55',2);
+        break;
+      case 'kristal':
+        drawRect(ix+3,iy+2,10,12,'#00AACC',2);
+        ctx.fillStyle=C.cyan+'88';
+        ctx.fillRect(ix+5,iy+4,6,6);
+        break;
+      case 'kunci':
+        drawRect(ix+2,iy+4,8,8,C.goldDark);
+        drawRect(ix+8,iy+6,6,4,C.gold);
+        break;
+      case 'soul':
+        ctx.fillStyle=`rgba(212,175,55,${Math.sin(gameTime*0.08)*0.3+0.5})`;
+        ctx.beginPath();
+        ctx.arc(ix+8,iy+8,8,0,Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle=C.goldLight+'88';
+        ctx.beginPath();
+        ctx.arc(ix+8,iy+8,5,0,Math.PI*2);
+        ctx.fill();
+        break;
+      case 'rupiah':
+        drawRect(ix+2,iy+4,12,8,C.gold,4);
+        break;
+    }
+  });
+}
+
+// ---- DRAW NPC ----
+function drawNPC(){
+  entities.forEach(e=>{
+    if(e.type!=='npc') return;
+    const nx=e.x-camera.x;
+    const ny=e.y-camera.y;
+    const bob=Math.sin(gameTime*0.03+e.bobOffset)*2;
+    // Body
+    drawRect(nx+2,ny+12+bob,20,20,'#6B4226');
+    drawRect(nx+4,ny+4+bob,16,12,'#D4A574');
+    // Head
+    drawRect(nx+3,ny-4+bob,18,10,'#D4A574');
+    drawRect(nx+4,ny-6+bob,16,4,'#8B4513');
+    // Eyes
+    ctx.fillStyle='#000';
+    ctx.fillRect(nx+7,ny+bob,3,2);
+    ctx.fillRect(nx+13,ny+bob,3,2);
+    // Name
+    drawText(e.name,nx+e.w/2,ny-14+bob,9,C.gold,'center');
+    // Interact hint
+    const dist=Math.abs((player.x+player.w/2)-(e.x+e.w/2));
+    if(dist<60&&!player.dead){
+      drawText('[E] Bicara',nx+e.w/2,ny-26,9,C.goldLight,'center');
+    }
+  });
+}
+
+// ---- DRAW PUZZLE ----
+function drawPuzzle(){
+  if(!puzzleState) return;
+  // Overlay
+  ctx.fillStyle='#000000CC';
+  ctx.fillRect(0,0,GAME_W,GAME_H);
+
+  drawText('Puzzle Unsur Nusantara',GAME_W/2,80,20,C.gold,'center');
+  drawText('Ingat urutan, lalu ulangi!',GAME_W/2,105,12,C.textDim,'center');
+
+  // Show sequence
+  if(puzzleState.showingSequence){
+    puzzleState.showTimer++;
+    if(puzzleState.showTimer>50){
+      puzzleState.showTimer=0;
+      puzzleState.showIndex++;
+      if(puzzleState.showIndex>=puzzleState.sequence.length){
+        puzzleState.showingSequence=false;
+      }
+    }
+  }
+
+  puzzleState.buttons.forEach((btn,i)=>{
+    const isActive=puzzleState.showingSequence&&puzzleState.sequence[puzzleState.showIndex]===i;
+    const isHighlight=puzzleState.highlight===i;
+    const bgC=isActive?btn.color:(isHighlight?C.gold:'#1A1A2E');
+    const borderC=isActive?C.goldLight:(isHighlight?C.gold:'#444444');
+    drawRect(btn.x,btn.y,btn.w,btn.h,bgC,6);
+    drawOutline(btn.x,btn.y,btn.w,btn.h,borderC,2,6);
+    drawText(btn.symbol,btn.x+btn.w/2,btn.y+btn.h/2,isActive?16:14,isActive?'#FFFFFF':C.text,'center');
+  });
+
+  // Player sequence progress
+  drawText(`Urutan: ${puzzleState.playerSeq.length}/${puzzleState.sequence.length}`,GAME_W/2,GAME_H-60,12,C.text,'center');
+
+  if(puzzleState.failed){
+    drawText('GAGAL! Coba lagi...',GAME_W/2,GAME_H-40,14,C.red,'center');
+  }
+}
+
+function updatePuzzle(){
+  if(!puzzleState||puzzleState.solved) return;
+  if(puzzleState.failed){
+    puzzleState.failTimer--;
+    if(puzzleState.failTimer<=0){
+      puzzleState.failed=false;
+      puzzleState.playerSeq=[];
+      puzzleState.showingSequence=true;
+      puzzleState.showIndex=0;
+      puzzleState.showTimer=0;
+    }
+    return;
+  }
+  if(puzzleState.showingSequence) return;
+
+  if(mouse.clicked){
+    mouse.clicked=false;
+    puzzleState.buttons.forEach(btn=>{
+      if(mouse.x>=btn.x&&mouse.x<=btn.x+btn.w&&mouse.y>=btn.y&&mouse.y<=btn.y+btn.h){
+        const idx=puzzleState.playerSeq.length;
+        if(btn.index===puzzleState.sequence[idx]){
+          puzzleState.playerSeq.push(btn.index);
+          puzzleState.highlight=btn.index;
+          puzzleState.highlightTimer=10;
+          playSound('puzzle');
+          if(puzzleState.playerSeq.length===puzzleState.sequence.length){
+            puzzleState.solved=true;
+            gameState='playing';
+            spawnFloatingText(player.x,player.y-40,'Puzzle Terpecahkan!',C.gold,16);
+            spawnParticle(player.x+player.w/2,player.y+player.h/2,C.gold,20,4,40);
+          }
+        }else{
+          puzzleState.failed=true;
+          puzzleState.failTimer=60;
+          puzzleState.playerSeq=[];
+          playSound('damage');
+        }
+      }
+    });
+  }
+  if(puzzleState.highlightTimer>0) puzzleState.highlightTimer--;
+  else puzzleState.highlight=-1;
+}
+
+// ---- DRAW HUD (Souls-like) ----
+function drawHUD(){
+  // HP Bar (left)
+  const hpBarX=20, hpBarY=GAME_H-55, hpBarW=200, hpBarH=14;
+  drawRect(hpBarX-1,hpBarY-1,hpBarW+2,hpBarH+2,'#00000088',3);
+  drawRect(hpBarX,hpBarY,hpBarW,hpBarH,'#330000',3);
+  const hpPct=player.hp/player.maxHp;
+  drawRect(hpBarX,hpBarY,hpBarW*hpPct,hpBarH,hpPct>0.3?'#CC2200':'#FF0000',3);
+  drawText(`${Math.ceil(player.hp)}/${player.maxHp}`,hpBarX+hpBarW/2,hpBarY+hpBarH/2+1,9,C.text,'center');
+
+  // STAMINA Bar (below HP)
+  const stBarY=hpBarY+20;
+  drawRect(hpBarX-1,stBarY-1,hpBarW+2,hpBarH+2,'#00000088',3);
+  drawRect(hpBarX,stBarY,hpBarW,hpBarH,C.staminaEmpty,3);
+  const stPct=player.stamina/player.maxStamina;
+  const stColor=stPct>0.25?C.stamina:'#FF8800';
+  drawRect(hpBarX,stBarY,hpBarW*stPct,hpBarH,stColor,3);
+  drawText(`${Math.ceil(player.stamina)}/${player.maxStamina}`,hpBarX+hpBarW/2,stBarY+hpBarH/2+1,9,C.text,'center');
+
+  // Souls count (bottom right, souls-like style)
+  drawText(`${soulsCount}`,GAME_W-30,GAME_H-40,16,C.goldLight,'right');
+  drawText('Jiwa',GAME_W-30,GAME_H-55,9,C.textDim,'right');
+
+  // Death count
+  if(deathCount>0){
+    drawText(`Kematian: ${deathCount}`,GAME_W-30,GAME_H-75,9,C.textDim,'right');
+  }
+
+  // Potions (bottom left)
+  drawText(`Ramuan: ${player.potions}`,25,GAME_H-85,11,C.green);
+
+  // Energy bar (small, above stamina)
+  const enBarW=100, enBarH=6;
+  const enBarX=hpBarX, enBarY=stBarY+20;
+  drawRect(enBarX,enBarY,enBarW,enBarH,'#222244',2);
+  const enPct=player.energy/player.maxEnergy;
+  drawRect(enBarX,enBarY,enBarW*enPct,enBarH,C.cyan,2);
+
+  // Skill cooldown
+  if(player.skillCooldown>0){
+    const cdPct=player.skillCooldown/player.skillMaxCooldown;
+    drawText(`Q: ${Math.ceil(cdPct*100)}%`,enBarX+enBarW+10,enBarY+3,9,C.textDim);
+  }else{
+    drawText('Q: Siap',enBarX+enBarW+10,enBarY+3,9,C.cyan);
+  }
+
+  // Level
+  drawText(`Lv.${player.level}`,25,GAME_H-100,11,C.gold);
+
+  // EXP bar (tiny)
+  const expPct=player.exp/player.expNext;
+  drawRect(25,GAME_H-110,60,3,'#222222');
+  drawRect(25,GAME_H-110,60*expPct,3,C.cyan);
+
+  // Artifacts
+  if(player.artifacts>0){
+    drawText(`Artefak: ${player.artifacts}`,25,GAME_H-120,11,C.goldLight);
+  }
+
+  // Controls hint (top right, subtle)
+  if(gameTime<600){
+    ctx.globalAlpha=Math.max(0,1-gameTime/600);
+    drawText('W/Arrow: Lompat | A/D: Gerak',GAME_W-15,15,9,C.textDim,'right');
+    drawText('J: Serang Ringan | K: Serang Berat',GAME_W-15,28,9,C.textDim,'right');
+    drawText('L: Parry | Space: Dodge Roll',GAME_W-15,41,9,C.textDim,'right');
+    drawText('E: Interaksi | Q: Skill',GAME_W-15,54,9,C.textDim,'right');
+    ctx.globalAlpha=1;
+  }
+
+  // Stamina flash warning
+  if(player.stamina<=0){
+    const flash=Math.sin(gameTime*0.3)*0.3+0.3;
+    ctx.fillStyle=`rgba(255,0,0,${flash*0.1})`;
+    ctx.fillRect(0,0,GAME_W,GAME_H);
+  }
+}
+
+// ---- DRAW MENU ----
+function drawMenu(){
+  // Background
+  const grad=ctx.createLinearGradient(0,0,0,GAME_H);
+  grad.addColorStop(0,'#0D0A1A');
+  grad.addColorStop(0.5,'#1A0A2E');
+  grad.addColorStop(1,'#0A0A1A');
+  ctx.fillStyle=grad;
+  ctx.fillRect(0,0,GAME_W,GAME_H);
+
+  // Particles
+  menuParticles.forEach(p=>{
+    p.y-=p.speed;
+    if(p.y<-10){p.y=GAME_H+10;p.x=Math.random()*GAME_W;}
+    ctx.fillStyle=`rgba(212,175,55,${p.alpha})`;
+    ctx.fillRect(p.x,p.y,p.size,p.size);
+  });
+
+  // Title
+  drawText('NUSANTARA',GAME_W/2,120,48,C.gold,'center');
+  drawText('Warisan Terakhir',GAME_W/2,160,20,C.goldLight,'center');
+  drawText('SOULS-LIKE EDITION',GAME_W/2,185,12,C.red,'center');
+
+  // Menu items
+  menuItems.forEach((item,i)=>{
+    const y=260+i*40;
+    const selected=i===menuSelection;
+    if(selected){
+      drawRect(GAME_W/2-120,y-14,240,28,'#D4AF3722',4);
+      drawOutline(GAME_W/2-120,y-14,240,28,C.gold,1,4);
+    }
+    drawText(item,GAME_W/2,y,selected?16:14,selected?C.goldLight:C.text,'center');
+  });
+
+  // Controls
+  if(showControls){
+    ctx.fillStyle='#000000DD';
+    ctx.fillRect(0,0,GAME_W,GAME_H);
+    drawText('KONTROL',GAME_W/2,60,22,C.gold,'center');
+    const controls=[
+      ['W / Arrow Up','Lompat'],
+      ['A/D / Arrow L/R','Gerak Kiri/Kanan'],
+      ['J','Serang Ringan (12 stamina)'],
+      ['K','Serang Berat (25 stamina)'],
+      ['L','Parry (15 stamina)'],
+      ['Space','Dodge Roll (20 stamina)'],
+      ['Q','Skill Khusus'],
+      ['E','Interaksi / Ramuan'],
+      ['',''],
+      ['SOULS-LIKE MECHANICS:',''],
+      ['Stamina','Semua aksi pakai stamina, regen saat idle'],
+      ['Parry','Tepat waktu untuk mematahkan serangan musuh'],
+      ['Dodge Roll','Invincibility frames saat menghindar'],
+      ['Jiwa (Souls)','Mata uang dari musuh, hilang saat mati'],
+      ['Bonfire','Istirahat untuk recover, musuh respawn'],
+      ['Telegraph','Musuh menandakan serangan (!)'],
+    ];
+    controls.forEach((c,i)=>{
+      drawText(c[0],GAME_W/2-200,100+i*22,11,c[1]?'#E8D5A3':'#D4AF37');
+      if(c[1]) drawText(c[1],GAME_W/2+20,100+i*22,11,C.textDim);
+    });
+    drawText('Tekan ESC untuk kembali',GAME_W/2,GAME_H-40,11,C.textDim,'center');
+  }
+
+  // About
+  if(showAbout){
+    ctx.fillStyle='#000000DD';
+    ctx.fillRect(0,0,GAME_W,GAME_H);
+    drawText('TENTANG',GAME_W/2,60,22,C.gold,'center');
+    drawText('NUSANTARA: Warisan Terakhir',GAME_W/2,100,14,C.goldLight,'center');
+    drawText('Sebuah game action RPG bertema Nusantara',GAME_W/2,125,12,C.text,'center');
+    drawText('dengan mekanik Souls-like yang menantang.',GAME_W/2,145,12,C.text,'center');
+    drawText('Jelajahi Candi Borobudur, kalahkan Penjaga Batu,',GAME_W/2,175,11,C.text,'center');
+    drawText('dan temukan Artefak Tanah untuk menyelamatkan Nusantara.',GAME_W/2,195,11,C.text,'center');
+    drawText('Tekan ESC untuk kembali',GAME_W/2,GAME_H-40,11,C.textDim,'center');
+  }
+}
+
+// ---- DRAW GAME OVER ----
+function drawGameOver(){
+  ctx.fillStyle='#000000CC';
+  ctx.fillRect(0,0,GAME_W,GAME_H);
+  drawText('KAMU MATI',GAME_W/2,GAME_H/2-40,32,C.red,'center');
+  drawText(`Jiwa yang hilang: ${player.bloodstainSouls}`,GAME_W/2,GAME_H/2+10,14,C.goldLight,'center');
+  drawText('Bangkit kembali di bonfire terakhir...',GAME_W/2,GAME_H/2+40,12,C.textDim,'center');
+}
+
+// ---- DRAW VICTORY ----
+function drawVictory(){
+  ctx.fillStyle='#000000CC';
+  ctx.fillRect(0,0,GAME_W,GAME_H);
+  drawText('ARTEFAK TANAH DITEMUKAN!',GAME_W/2,GAME_H/2-40,24,C.gold,'center');
+  drawText('Penjaga Candi telah dikalahkan',GAME_W/2,GAME_H/2+10,14,C.goldLight,'center');
+  drawText(`Total Jiwa: ${soulsCount} | Kematian: ${deathCount}`,GAME_W/2,GAME_H/2+40,12,C.text,'center');
+  drawText('Tekan ENTER untuk melanjutkan',GAME_W/2,GAME_H/2+70,11,C.textDim,'center');
+}
+
+// ---- DRAW BOSS INTRO ----
+function drawBossIntro(){
+  bossIntroTimer++;
+  ctx.fillStyle='#000000DD';
+  ctx.fillRect(0,0,GAME_W,GAME_H);
+  drawText('PENJAGA CANDI',GAME_W/2,GAME_H/2-30,28,C.red,'center');
+  drawText('Ratna Surya - Sang Penjaga Batu',GAME_W/2,GAME_H/2+10,14,C.goldLight,'center');
+  if(bossIntroTimer>90){
+    gameState='playing';
+  }
+}
+
+// ---- DRAW DIALOG ----
+function drawDialog(){
+  if(!currentDialog) return;
+  // Dialog box
+  const dbY=GAME_H-120;
+  drawRect(40,dbY,GAME_W-80,90,'#0A0A1ACC',6);
+  drawOutline(40,dbY,GAME_W-80,90,C.gold,1,6);
+
+  // Speaker name
+  drawText(currentDialog.speaker,60,dbY+18,12,C.gold);
+
+  // Text
+  const line=currentDialog.lines[currentDialog.lineIndex];
+  const shown=line.substring(0,currentDialog.charIndex);
+  drawText(shown,60,dbY+50,12,C.text);
+
+  // Continue hint
+  if(currentDialog.done){
+    drawText('[E/Enter]',GAME_W-80,dbY+75,9,C.textDim,'right');
+  }
+}
+
+// ---- MAIN GAME LOOP ----
+function update(){
+  gameTime++;
+
+  // Update prevKeys at start of frame
+  prevKeys={...keys};
+
+  switch(gameState){
+    case 'menu':
+      if(justPressed('ArrowUp')||justPressed('KeyW')) menuSelection=(menuSelection-1+menuItems.length)%menuItems.length;
+      if(justPressed('ArrowDown')||justPressed('KeyS')) menuSelection=(menuSelection+1)%menuItems.length;
+      if(justPressed('Enter')||justPressed('Space')){
+        initAudio();
+        if(showControls||showAbout){
+          showControls=false;
+          showAbout=false;
+        }else{
+          switch(menuSelection){
+            case 0: // Start
+              gameState='playing';
+              tileMap=generateLevel1();
+              spawnEntities();
+              loading.style.display='none';
+              break;
+            case 1: showControls=true; break;
+            case 2: showAbout=true; break;
+          }
+        }
+      }
+      if(justPressed('Escape')){
+        showControls=false;
+        showAbout=false;
+      }
+      break;
+    case 'playing':
+      updatePlayer();
+      updateEnemies();
+      updateBoss();
+      updateCamera();
+      updateParticles();
+      break;
+    case 'puzzle':
+      updatePuzzle();
+      updateParticles();
+      break;
+    case 'dialog':
+      updateDialog();
+      updateParticles();
+      break;
+    case 'bossIntro':
+      updateBoss();
+      updateParticles();
+      drawBossIntro();
+      break;
+    case 'gameOver':
+      updatePlayer(); // death timer
+      updateParticles();
+      break;
+    case 'victory':
+      updateParticles();
+      if(justPressed('Enter')){
+        gameState='menu';
+      }
+      break;
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,GAME_W,GAME_H);
+
+  switch(gameState){
+    case 'menu':
+      drawMenu();
+      break;
+    case 'playing':
+    case 'dialog':
+    case 'puzzle':
+      // Screen shake
+      ctx.save();
+      if(shakeTimer>0){
+        shakeTimer--;
+        const sx=(Math.random()-0.5)*shakeIntensity*2;
+        const sy=(Math.random()-0.5)*shakeIntensity*2;
+        ctx.translate(sx,sy);
+      }
+      drawBackground();
+      drawLevel();
+      drawItems();
+      drawNPC();
+      drawEnemies();
+      drawBoss();
+      drawPlayer();
+      // Particles
+      particles.forEach(p=>{
+        const px=p.x-camera.x, py=p.y-camera.y;
+        ctx.fillStyle=p.color+Math.floor((p.life/p.maxLife)*255).toString(16).padStart(2,'0');
+        ctx.fillRect(px-p.size/2,py-p.size/2,p.size,p.size);
+      });
+      floatingTexts.forEach(ft=>{
+        const fx=ft.x-camera.x, fy=ft.y-camera.y;
+        ctx.globalAlpha=ft.life/60;
+        drawText(ft.text,fx,fy,ft.size||14,ft.color,'center');
+        ctx.globalAlpha=1;
+      });
+      ctx.restore();
+      drawHUD();
+      if(gameState==='dialog') drawDialog();
+      if(gameState==='puzzle') drawPuzzle();
+      break;
+    case 'bossIntro':
+      drawBackground();
+      drawLevel();
+      drawBoss();
+      drawPlayer();
+      drawBossIntro();
+      break;
+    case 'gameOver':
+      drawBackground();
+      drawLevel();
+      drawPlayer();
+      drawGameOver();
+      break;
+    case 'victory':
+      drawBackground();
+      drawLevel();
+      drawPlayer();
+      drawVictory();
+      break;
+  }
+}
+
+function gameLoop(){
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+// Start
+gameLoop();
+
+</script>
+</body>
+</html>
